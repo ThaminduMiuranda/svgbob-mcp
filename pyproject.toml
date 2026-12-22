@@ -45,6 +45,13 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/svgbob_mcp"]
 
+[tool.hatch.build.targets.sdist]
+exclude = [
+    "worker/node_modules",
+    "worker/.cloudflare",
+    "worker/.wrangler",
+]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
