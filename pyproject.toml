@@ -1,0 +1,57 @@
+[project]
+name = "svgbob-mcp"
+version = "0.1.0"
+description = "MCP server that renders ASCII/Unicode diagrams into SVG inside Markdown files using svgbob, with Cloudflare Code Mode support."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "Thamindu Miuranda" }]
+keywords = ["mcp", "svgbob", "markdown", "svg", "diagrams", "cloudflare", "codemode"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Documentation",
+    "Topic :: Multimedia :: Graphics",
+]
+dependencies = [
+    "mcp>=2.0.0",
+    "pydantic>=2.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/ThaminduMiuranda/svgbob-mcp"
+Repository = "https://github.com/ThaminduMiuranda/svgbob-mcp"
+Issues = "https://github.com/ThaminduMiuranda/svgbob-mcp/issues"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.9",
+]
+
+[project.scripts]
+svgbob-mcp = "svgbob_mcp.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/svgbob_mcp"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

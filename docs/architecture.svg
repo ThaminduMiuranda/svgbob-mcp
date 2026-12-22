@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="344" height="416">
+    <style>
+        line, path, circle, rect, polygon{stroke:#1e293b;stroke-width:1.5;stroke-opacity:1;fill-opacity:1;stroke-linecap:round;stroke-linejoin:miter;}text{font-family:monospace;font-size:13px;}rect.backdrop{stroke:none;fill:#ffffff;}.broken{stroke-dasharray:8;}.filled{fill:#1e293b;}.bg_filled{fill:#ffffff;}.nofill{fill:transparent;}.end_marked_arrow{marker-end:url(#arrow);}.start_marked_arrow{marker-start:url(#arrow);}.end_marked_diamond{marker-end:url(#diamond);}.start_marked_diamond{marker-start:url(#diamond);}.end_marked_circle{marker-end:url(#circle);}.start_marked_circle{marker-start:url(#circle);}.end_marked_open_circle{marker-end:url(#open_circle);}.start_marked_open_circle{marker-start:url(#open_circle);}.end_marked_big_open_circle{marker-end:url(#big_open_circle);}.start_marked_big_open_circle{marker-start:url(#big_open_circle);}
+        <!--separator-->
+        
+    </style>
+    <defs>
+        <marker id="arrow" viewBox="-2 -2 8 8" refX="4" refY="2" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <polygon points="0,0 0,4 4,2 0,0"></polygon>
+        </marker>
+        <marker id="diamond" viewBox="-2 -2 8 8" refX="4" refY="2" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <polygon points="0,2 2,0 4,2 2,4 0,2"></polygon>
+        </marker>
+        <marker id="circle" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <circle cx="4" cy="4" r="2" class="filled"></circle>
+        </marker>
+        <marker id="open_circle" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <circle cx="4" cy="4" r="2" class="bg_filled"></circle>
+        </marker>
+        <marker id="big_open_circle" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <circle cx="4" cy="4" r="3" class="bg_filled"></circle>
+        </marker>
+    </defs>
+    <rect class="backdrop" x="0" y="0" width="344" height="416"></rect>
+    <rect x="4" y="8" width="320" height="48" class="solid nofill" rx="4"></rect>
+    <text x="122" y="28" >MCP</text>
+    <text x="154" y="28" >Clients</text>
+    <text x="26" y="44" >Claude</text>
+    <line x1="96" y1="40" x2="104" y2="40" class="solid"></line>
+    <text x="130" y="44" >Cursor</text>
+    <line x1="200" y1="40" x2="208" y2="40" class="solid"></line>
+    <text x="226" y="44" >Antigravity</text>
+    <rect x="4" y="120" width="152" height="64" class="solid nofill" rx="0"></rect>
+    <text x="26" y="140" >Local</text>
+    <text x="74" y="140" >Python</text>
+    <text x="26" y="156" >svgbob</text>
+    <line x1="72" y1="152" x2="80" y2="152" class="solid"></line>
+    <text x="82" y="156" >mcp</text>
+    <text x="26" y="172" >MCP</text>
+    <text x="58" y="172" >SDK</text>
+    <text x="90" y="172" >v2</text>
+    <rect x="180" y="120" width="152" height="64" class="solid nofill" rx="0"></rect>
+    <text x="194" y="140" >Cloudflare</text>
+    <text x="194" y="156" >MCP</text>
+    <text x="226" y="156" >Portal</text>
+    <text x="194" y="172" >Code</text>
+    <text x="234" y="172" >Mode</text>
+    <rect x="4" y="248" width="152" height="48" class="solid nofill" rx="0"></rect>
+    <text x="34" y="268" >svgbob</text>
+    <text x="90" y="268" >CLI</text>
+    <text x="34" y="284" >Rust</text>
+    <text x="74" y="284" >0.7.6</text>
+    <rect x="180" y="248" width="152" height="48" class="solid nofill" rx="0"></rect>
+    <text x="194" y="268" >Cloudflare</text>
+    <text x="194" y="284" >Worker</text>
+    <text x="250" y="284" >+</text>
+    <text x="266" y="284" >WASM</text>
+    <rect x="4" y="344" width="152" height="48" class="solid nofill" rx="4"></rect>
+    <text x="18" y="364" >Local</text>
+    <text x="66" y="364" >.md</text>
+    <text x="98" y="364" >files</text>
+    <text x="18" y="380" >inline,file,uri</text>
+    <rect x="180" y="344" width="152" height="48" class="solid nofill" rx="4"></rect>
+    <text x="194" y="364" >SVG</text>
+    <line x1="232" y1="352" x2="224" y2="368" class="solid"></line>
+    <text x="242" y="364" >Markdown</text>
+    <text x="194" y="380" >inline,</text>
+    <text x="258" y="380" >data</text>
+    <line x1="288" y1="384" x2="296" y2="384" class="solid"></line>
+    <text x="298" y="380" >uri</text>
+    <line x1="84" y1="64" x2="84" y2="80" class="solid"></line>
+    <line x1="244" y1="64" x2="244" y2="80" class="solid"></line>
+    <text x="58" y="92" >stdio</text>
+    <text x="226" y="92" >HTTPS</text>
+    <text x="82" y="108" >v</text>
+    <text x="242" y="108" >v</text>
+    <line x1="84" y1="192" x2="84" y2="208" class="solid"></line>
+    <line x1="244" y1="192" x2="244" y2="208" class="solid"></line>
+    <text x="50" y="220" >subprocess</text>
+    <text x="218" y="220" >Bearer</text>
+    <text x="82" y="236" >v</text>
+    <text x="242" y="236" >v</text>
+    <text x="106" y="92" >uv</text>
+    <g>
+        <line x1="84" y1="304" x2="84" y2="324" class="solid"></line>
+        <polygon points="80,324 88,324 84,336" class="filled"></polygon>
+    </g>
+    <g>
+        <line x1="244" y1="304" x2="244" y2="324" class="solid"></line>
+        <polygon points="240,324 248,324 244,336" class="filled"></polygon>
+    </g>
+</svg>
