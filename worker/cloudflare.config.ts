@@ -22,6 +22,13 @@ export default defineConfig({
     entrypoint: "./src/worker.js",
     compatibilityDate: "2026-12-01",
     domains: [domain],
+    observability: {
+      enabled: true,
+      logs: {
+        enabled: true,
+        persist: true,
+      },
+    },
     env: {
       MCP_AUTH_TOKEN: bindings.secret(),
     },

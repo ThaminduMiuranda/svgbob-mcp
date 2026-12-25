@@ -10,6 +10,13 @@ export default defineConfig({
     entrypoint: "./src/worker.js",
     compatibilityDate: "2026-12-01",
     domains: [process.env.SVGBOB_MCP_DOMAIN ?? "svgbob-mcp.example.com"],
+    observability: {
+      enabled: true,
+      logs: {
+        enabled: true,
+        persist: true,
+      },
+    },
     env: {
       MCP_AUTH_TOKEN: bindings.secret(),
     },
