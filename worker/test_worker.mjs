@@ -81,7 +81,7 @@ await test("GET /health returns 200 ok unauthenticated", async () => {
   assert.deepEqual(json, {
     status: "ok",
     runtime: "cloudflare-workers-wasm",
-    version: "0.1.0",
+    version: "0.2.0",
   });
 });
 
@@ -183,7 +183,7 @@ await test("initialize and notifications/initialized", async () => {
   assert.equal(await notifRes.text(), "");
 });
 
-await test("tools/list returns all 4 remote tools with schemas and annotations", async () => {
+await test("tools/list returns all 5 remote tools with schemas and annotations", async () => {
   const res = await postMcp({ jsonrpc: "2.0", id: 2, method: "tools/list" });
   const json = await res.json();
   const names = json.result.tools.map((t) => t.name);
@@ -191,6 +191,7 @@ await test("tools/list returns all 4 remote tools with schemas and annotations",
     "render_svg",
     "list_markdown_blocks",
     "render_markdown_text",
+    "render_latex_svg",
     "check_svgbob_env",
   ]);
   for (const tool of json.result.tools) {
@@ -199,6 +200,98 @@ await test("tools/list returns all 4 remote tools with schemas and annotations",
     assert.equal(tool.annotations.readOnlyHint, true);
     assert.equal(tool.annotations.destructiveHint, false);
   }
+});
+
+await test("tools/call render_latex_svg renders math and blocks dangerous macros", async () => {
+  const res = await postMcp({
+    jsonrpc: "2.0",
+    id: 201,
+    method: "tools/call",
+    params: {
+      name: "render_latex_svg",
+      arguments: {
+        latex: "\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}",
+        display: true,
+        color: "#1e293b",
+        background: "#ffffff",
+        font_size: 20,
+      },
+    },
+  });
+  const json = await res.json();
+  assert.ok(!json.result.isError);
+  const sc = json.result.structuredContent;
+  assert.ok(sc.svg.startsWith("<svg"));
+  assert.ok(sc.svg.includes("</svg>"));
+  assert.ok(sc.svg.includes("#1e293b"));
+  assert.ok(sc.svg.includes('fill="#ffffff"'));
+  assert.equal(sc.display, true);
+  assert.equal(sc.engine, "mathjax-full");
+
+  for (const bad of ["\\href{javascript:alert(1)}{x}", "\\require{html}", "\\style{color:red}{x}"]) {
+    const badRes = await postMcp({
+      jsonrpc: "2.0",
+      id: 202,
+      method: "tools/call",
+      params: { name: "render_latex_svg", arguments: { latex: bad } },
+    });
+    const badJson = await badRes.json();
+    assert.equal(badJson.result.isError, true, `expected error for ${bad}`);
+  }
+});
+
+await test("tools/call render_svg renders inline $...$ LaTeX labels inside boxes", async () => {
+  const diagram = "+-------------+\n|  $E = mc^2$ |\n+-------------+";
+  const res = await postMcp({
+    jsonrpc: "2.0",
+    id: 203,
+    method: "tools/call",
+    params: { name: "render_svg", arguments: { diagram } },
+  });
+  const json = await res.json();
+  assert.ok(!json.result.isError);
+  const svg = json.result.structuredContent.svg;
+  assert.equal((svg.match(/<svg\b/g) ?? []).length, 2, "expected outer + nested math <svg>");
+  assert.ok(!svg.includes("ZM0M"), "placeholder token must be replaced");
+});
+
+await test("render_markdown_text renders mixed svgbob and latex blocks", async () => {
+  const md = [
+    "```svgbob",
+    "+----------+",
+    "| $x + 1$  |",
+    "+----------+",
+    "```",
+    "",
+    "```latex",
+    "a^2 + b^2 = c^2",
+    "```",
+  ].join("\n");
+  const listed = await postMcp({
+    jsonrpc: "2.0",
+    id: 204,
+    method: "tools/call",
+    params: { name: "list_markdown_blocks", arguments: { markdown_text: md } },
+  });
+  const listedSc = (await listed.json()).result.structuredContent;
+  assert.equal(listedSc.block_count, 2);
+  assert.equal(listedSc.blocks[0].kind, "svgbob");
+  assert.equal(listedSc.blocks[1].kind, "latex");
+
+  const rendered = await postMcp({
+    jsonrpc: "2.0",
+    id: 205,
+    method: "tools/call",
+    params: {
+      name: "render_markdown_text",
+      arguments: { markdown_text: md, output_mode: "inline_svg", keep_source: true },
+    },
+  });
+  const sc = (await rendered.json()).result.structuredContent;
+  assert.equal(sc.blocks_rendered, 2);
+  assert.ok(sc.markdown.includes("```latex"));
+  assert.ok((sc.markdown.match(/<!-- svgbob-mcp:start -->/g) ?? []).length === 2);
+  assert.ok((sc.markdown.match(/<svg\b/g) ?? []).length >= 3);
 });
 
 await test("tools/call check_svgbob_env returns available true", async () => {

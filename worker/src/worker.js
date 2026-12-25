@@ -5,10 +5,18 @@
  * dependencies and pure Web Standard APIs only.
  */
 
+import "./mathjax_shim.js";
 import wasmModule from "./svgbob_wasm_bg.wasm";
+import { mathjax } from "mathjax-full/js/mathjax.js";
+import { TeX } from "mathjax-full/js/input/tex.js";
+import { SVG } from "mathjax-full/js/output/svg.js";
+import { liteAdaptor } from "mathjax-full/js/adaptors/liteAdaptor.js";
+import { RegisterHTMLHandler } from "mathjax-full/js/handlers/html.js";
+import "mathjax-full/js/input/tex/base/BaseConfiguration.js";
+import "mathjax-full/js/input/tex/ams/AmsConfiguration.js";
 
 const SERVER_NAME = "svgbob-mcp";
-const SERVER_VERSION = "0.1.0";
+const SERVER_VERSION = "0.2.0";
 const PROTOCOL_VERSION = "2025-03-26";
 const RUNTIME_NAME = "cloudflare-workers-wasm";
 
@@ -18,10 +26,28 @@ const MAX_DIAGRAM_CHARS = 6_000;
 const MAX_BLOCKS_PER_DOC = 10;
 const MAX_TOTAL_DIAGRAM_CHARS = 20_000;
 const MAX_SVG_BYTES = 250_000;
+const MAX_LATEX_CHARS = 2_000;
+const MAX_INLINE_LATEX_CHARS = 500;
+const MAX_LATEX_LABELS_PER_DIAGRAM = 20;
 
 const DEFAULT_LANGUAGES = ["svgbob", "bob"];
+const LATEX_LANGUAGES = ["latex", "tex", "math"];
 const RENDERED_START = "<!-- svgbob-mcp:start -->";
 const RENDERED_END = "<!-- svgbob-mcp:end -->";
+
+const DANGEROUS_LATEX_MACRO_RE =
+  /\\(?:href|url|style|class|cssId|html|require|input|include|write|openin|openout|read)\b/i;
+const INLINE_DOLLAR_RE = /(?<![\\$])\$(?!\$)([^\n$]{1,500}?)(?<!\\)\$(?!\$)/g;
+const SVG_OPEN_TAG_RE = /<svg\b([^>]*)>/i;
+const SVG_CLOSE_TAG_RE = /<\/svg\s*>/i;
+
+// Initialize MathJax (zero DOM, base + ams only — no html/action/require).
+const mathjaxAdaptor = liteAdaptor();
+RegisterHTMLHandler(mathjaxAdaptor);
+const mathjaxDoc = mathjax.document("", {
+  InputJax: new TeX({ packages: ["base", "ams"] }),
+  OutputJax: new SVG({ fontCache: "none" }),
+});
 
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const NAMED_COLOR_RE = /^[a-zA-Z]{1,32}$/;
@@ -38,8 +64,9 @@ const OPEN_FENCE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const BEARER_HEADER_RE = /^Bearer (\S+)$/i;
 
 const SERVER_INSTRUCTIONS =
-  "Render ASCII/Unicode diagrams into crisp SVG graphics using svgbob (WebAssembly), " +
-  "either standalone or inside Markdown fenced code blocks (`svgbob` / `bob`). " +
+  "Render ASCII/Unicode diagrams (svgbob WebAssembly) and LaTeX math (MathJax SVG) into crisp " +
+  "SVG graphics, either standalone (`render_svg`, `render_latex_svg`), as inline `$...$` labels " +
+  "inside svgbob diagrams, or inside Markdown fenced code blocks (`svgbob`, `bob`, `latex`, `tex`, `math`). " +
   "All tools return structured JSON suitable for Cloudflare Code Mode scripts. " +
   "This server is running in remote mode: filesystem tools are disabled; " +
   "pass diagram or Markdown text directly.";
@@ -263,9 +290,163 @@ function encodeBase64Utf8(str) {
   return btoa(binary);
 }
 
-function normalizeLanguages(languages) {
+function validateLatexInput(latex, maxChars = MAX_LATEX_CHARS) {
+  if (typeof latex !== "string" || latex.trim().length === 0) {
+    throw new Error("LaTeX expression must be a non-empty string.");
+  }
+  if (latex.length > maxChars) {
+    throw new Error(`LaTeX expression exceeds maximum allowed size of ${maxChars} characters.`);
+  }
+  if (DANGEROUS_LATEX_MACRO_RE.test(latex)) {
+    throw new Error("LaTeX expression contains a disallowed macro.");
+  }
+  return latex.trim();
+}
+
+function extractSvgAttr(attrs, name) {
+  const m = new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`).exec(attrs);
+  return m ? m[1] : null;
+}
+
+function parseSvgDimPx(raw, fontSize) {
+  if (!raw) return null;
+  const m = /([+-]?\d+(?:\.\d+)?)(ex|em|px)?/i.exec(raw);
+  if (!m) return null;
+  const val = Number(m[1]);
+  const unit = (m[2] || "px").toLowerCase();
+  if (unit === "ex") return val * fontSize * 0.5;
+  if (unit === "em") return val * fontSize;
+  return val;
+}
+
+function renderLatexToSvg(
+  latex,
+  { display = true, color = null, background = null, font_size = null } = {},
+) {
+  const cleaned = validateLatexInput(latex, MAX_LATEX_CHARS);
+  const safeColor = validateCssColor(color, "color") || "#000000";
+  const safeBg = validateCssColor(background, "background");
+  if (font_size !== null && font_size !== undefined) {
+    if (!Number.isInteger(font_size) || font_size < 4 || font_size > 200) {
+      throw new Error("Invalid font_size: must be an integer between 4 and 200.");
+    }
+  }
+  const size = font_size ?? (display ? 18 : 14);
+
+  let rawOutput;
+  try {
+    const node = mathjaxDoc.convert(cleaned, {
+      display: Boolean(display),
+      em: size,
+      ex: size * 0.5,
+      containerWidth: 80 * size,
+    });
+    rawOutput = mathjaxAdaptor.innerHTML(node);
+  } catch (err) {
+    throw new Error(`Failed to render LaTeX expression: ${err?.message || String(err)}`);
+  }
+
+  const openMatch = SVG_OPEN_TAG_RE.exec(rawOutput);
+  const closeMatch = SVG_CLOSE_TAG_RE.exec(rawOutput);
+  if (!openMatch || !closeMatch) {
+    throw new Error("LaTeX renderer did not produce valid SVG output.");
+  }
+
+  let svg = rawOutput.slice(openMatch.index, closeMatch.index + closeMatch[0].length);
+  svg = svg.replace(/currentColor/g, () => safeColor);
+
+  if (safeBg) {
+    const m = SVG_OPEN_TAG_RE.exec(svg);
+    if (m) {
+      const vb = extractSvgAttr(m[1], "viewBox");
+      let rect = `<rect width="100%" height="100%" fill="${safeBg}"/>`;
+      if (vb) {
+        const parts = vb.trim().split(/\s+/);
+        if (parts.length === 4) {
+          rect = `<rect x="${parts[0]}" y="${parts[1]}" width="${parts[2]}" height="${parts[3]}" fill="${safeBg}"/>`;
+        }
+      }
+      const insertAt = m.index + m[0].length;
+      svg = svg.slice(0, insertAt) + rect + svg.slice(insertAt);
+    }
+  }
+
+  if (textEncoder.encode(svg).length > MAX_SVG_BYTES) {
+    throw new Error(`Rendered LaTeX SVG exceeds maximum allowed size of ${MAX_SVG_BYTES} bytes.`);
+  }
+  return svg;
+}
+
+function makeSameLengthToken(index, targetLen) {
+  const core = `ZM${index}M`;
+  if (core.length >= targetLen) return core;
+  return `${core}${"Q".repeat(targetLen - core.length - 1)}Z`;
+}
+
+function substituteInlineLatexPlaceholders(diagram) {
+  const replacements = [];
+  const modified = diagram.replace(INLINE_DOLLAR_RE, (full, rawExpr) => {
+    const expr = rawExpr.trim();
+    if (!expr) return full;
+    if (expr.length > MAX_INLINE_LATEX_CHARS) {
+      throw new Error(
+        `Inline LaTeX label exceeds maximum of ${MAX_INLINE_LATEX_CHARS} characters.`,
+      );
+    }
+    if (replacements.length >= MAX_LATEX_LABELS_PER_DIAGRAM) {
+      throw new Error(
+        `Diagram exceeds maximum of ${MAX_LATEX_LABELS_PER_DIAGRAM} inline LaTeX labels.`,
+      );
+    }
+    validateLatexInput(expr, MAX_INLINE_LATEX_CHARS);
+    const token = makeSameLengthToken(replacements.length, full.length);
+    replacements.push([token, expr]);
+    return token;
+  });
+  return { diagram: modified, replacements };
+}
+
+function injectLatexIntoSvgbobSvg(svg, replacements, { color = null, font_size = null } = {}) {
+  if (!replacements || replacements.length === 0) return svg;
+  const targetFontSize = font_size ?? 14;
+  let result = svg;
+
+  for (const [token, expr] of replacements) {
+    const mathSvg = renderLatexToSvg(expr, {
+      display: false,
+      color,
+      font_size: targetFontSize,
+    });
+    const openMatch = SVG_OPEN_TAG_RE.exec(mathSvg);
+    const closeMatch = SVG_CLOSE_TAG_RE.exec(mathSvg);
+    if (!openMatch || !closeMatch) {
+      throw new Error(`Invalid SVG produced for inline LaTeX: ${expr}`);
+    }
+    const vb = extractSvgAttr(openMatch[1], "viewBox") || "";
+    const w =
+      parseSvgDimPx(extractSvgAttr(openMatch[1], "width"), targetFontSize) || targetFontSize * 2;
+    const h =
+      parseSvgDimPx(extractSvgAttr(openMatch[1], "height"), targetFontSize) || targetFontSize;
+    const inner = mathSvg.slice(openMatch.index + openMatch[0].length, closeMatch.index);
+    const vbAttr = vb ? ` viewBox="${vb}"` : "";
+    const escapedToken = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const textRe = new RegExp(
+      `<text\\s+[^>]*?x="([+-]?\\d+(?:\\.\\d+)?)"[^>]*?y="([+-]?\\d+(?:\\.\\d+)?)"[^>]*>${escapedToken}</text>`,
+    );
+    result = result.replace(textRe, (_full, rawX, rawY) => {
+      const x = Number(rawX);
+      const y = Number(rawY);
+      const topY = y - h * 0.78;
+      return `<svg x="${x}" y="${topY.toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}"${vbAttr}>${inner}</svg>`;
+    });
+  }
+
+  return result;
+}
+
+function normalizeLanguages(languages, includeLatex = true) {
   if (languages === undefined || languages === null) {
-    return DEFAULT_LANGUAGES;
+    return includeLatex ? [...DEFAULT_LANGUAGES, ...LATEX_LANGUAGES] : DEFAULT_LANGUAGES;
   }
   if (!Array.isArray(languages)) {
     throw new Error("Invalid languages: expected an array of non-empty strings.");
@@ -360,6 +541,7 @@ function parseFences(lines, languages) {
       results.push({
         block: {
           index: blockIndex,
+          kind: LATEX_LANGUAGES.includes(langToken) ? "latex" : "svgbob",
           language: langToken,
           info_string: infoString,
           start_line: i + 1,
@@ -405,13 +587,56 @@ function handleRenderSvg(args) {
   if (!isPlainObject(args) || args.diagram === undefined) {
     throw new Error("Missing required parameter 'diagram'.");
   }
+  const renderLatex = args.render_latex === undefined ? true : args.render_latex;
+  if (typeof renderLatex !== "boolean") {
+    throw new Error("Invalid render_latex: must be a boolean.");
+  }
   const options = validateOptions(args.options);
-  const svg = renderSvgInternal(args.diagram, options);
+  if (typeof args.diagram !== "string") {
+    throw new Error("Invalid diagram: must be a string.");
+  }
+  let diagramForBob = args.diagram;
+  let replacements = [];
+  if (renderLatex) {
+    const sub = substituteInlineLatexPlaceholders(args.diagram);
+    diagramForBob = sub.diagram;
+    replacements = sub.replacements;
+  }
+  let svg = renderSvgInternal(diagramForBob, options);
+  if (replacements.length > 0) {
+    svg = injectLatexIntoSvgbobSvg(svg, replacements, {
+      color: options?.stroke_color ?? null,
+      font_size: options?.font_size ?? null,
+    });
+  }
   return {
     svg,
     char_count: svg.length,
     line_count: countLines(svg),
     svgbob_bin: null,
+  };
+}
+
+function handleRenderLatexSvg(args) {
+  if (!isPlainObject(args) || args.latex === undefined) {
+    throw new Error("Missing required parameter 'latex'.");
+  }
+  const display = args.display === undefined ? true : args.display;
+  if (typeof display !== "boolean") {
+    throw new Error("Invalid display: must be a boolean.");
+  }
+  const svg = renderLatexToSvg(args.latex, {
+    display,
+    color: args.color ?? null,
+    background: args.background ?? null,
+    font_size: args.font_size ?? null,
+  });
+  return {
+    svg,
+    char_count: svg.length,
+    line_count: countLines(svg),
+    display,
+    engine: "mathjax-full",
   };
 }
 
@@ -424,7 +649,11 @@ function handleListMarkdownBlocks(args) {
       `markdown_text exceeds maximum allowed size of ${MAX_MARKDOWN_CHARS} characters.`,
     );
   }
-  const langs = normalizeLanguages(args.languages);
+  const includeLatex = args.include_latex === undefined ? true : args.include_latex;
+  if (typeof includeLatex !== "boolean") {
+    throw new Error("Invalid include_latex: must be a boolean.");
+  }
+  const langs = normalizeLanguages(args.languages, includeLatex);
   const { lines } = splitLinesPreservingUnicode(args.markdown_text);
   const blocks = parseFences(lines, langs).map((parsed) => parsed.block);
   return {
@@ -456,8 +685,13 @@ function handleRenderMarkdownText(args) {
     throw new Error("Invalid keep_source: must be a boolean.");
   }
 
+  const includeLatex = args.include_latex === undefined ? true : args.include_latex;
+  if (typeof includeLatex !== "boolean") {
+    throw new Error("Invalid include_latex: must be a boolean.");
+  }
+
   const options = validateOptions(args.options);
-  const langs = normalizeLanguages(args.languages);
+  const langs = normalizeLanguages(args.languages, includeLatex);
   const { lines, lineEnding, hadTrailingNewline } = splitLinesPreservingUnicode(
     args.markdown_text,
   );
@@ -500,11 +734,38 @@ function handleRenderMarkdownText(args) {
     const block = parsed.block;
     outLines.push(...lines.slice(cursor, parsed.startIdx));
 
-    const svg = renderSvgInternal(block.source, options);
+    let svg;
+    if (block.kind === "latex") {
+      svg = renderLatexToSvg(block.source, {
+        display: true,
+        color: options?.stroke_color ?? null,
+        background: options?.background ?? null,
+        font_size: options?.font_size ?? null,
+      });
+    } else {
+      let diagramForBob = block.source;
+      let replacements = [];
+      if (includeLatex) {
+        const sub = substituteInlineLatexPlaceholders(block.source);
+        diagramForBob = sub.diagram;
+        replacements = sub.replacements;
+      }
+      svg = renderSvgInternal(diagramForBob, options);
+      if (replacements.length > 0) {
+        svg = injectLatexIntoSvgbobSvg(svg, replacements, {
+          color: options?.stroke_color ?? null,
+          font_size: options?.font_size ?? null,
+        });
+      }
+    }
+    const label =
+      block.kind === "latex"
+        ? `latex equation ${block.index}`
+        : `svgbob diagram ${block.index}`;
     const renderedMd =
       outputMode === "inline_svg"
         ? sanitizeSvgForMarkdown(svg)
-        : `![svgbob diagram ${block.index}](data:image/svg+xml;base64,${encodeBase64Utf8(svg)})`;
+        : `![${label}](data:image/svg+xml;base64,${encodeBase64Utf8(svg)})`;
 
     const existing = findExistingMarkerSpan(lines, parsed.endIdx);
 
@@ -522,6 +783,7 @@ function handleRenderMarkdownText(args) {
 
     renderedInfos.push({
       index: block.index,
+      kind: block.kind,
       language: block.language,
       start_line: block.start_line,
       end_line: block.end_line,
@@ -621,6 +883,11 @@ const TOOLS = [
           description: `ASCII or Unicode diagram source text to render with svgbob (max ${MAX_DIAGRAM_CHARS} chars).`,
         },
         options: RENDER_OPTIONS_SCHEMA,
+        render_latex: {
+          type: "boolean",
+          default: true,
+          description: "Render inline $...$ LaTeX math labels inside the diagram.",
+        },
       },
       required: ["diagram"],
     },
@@ -652,7 +919,13 @@ const TOOLS = [
         languages: {
           type: ["array", "null"],
           items: { type: "string" },
-          description: "Fence language tags to match (default: ['svgbob', 'bob']).",
+          description:
+            "Fence language tags to match (default: ['svgbob', 'bob', 'latex', 'tex', 'math']).",
+        },
+        include_latex: {
+          type: "boolean",
+          default: true,
+          description: "Also match fenced latex/tex/math blocks.",
         },
       },
       required: ["markdown_text"],
@@ -664,18 +937,27 @@ const TOOLS = [
         block_count: { type: "integer", description: "Number of matching fenced blocks found." },
         blocks: {
           type: "array",
-          description: "Extracted fenced svgbob blocks.",
+          description: "Extracted fenced svgbob/LaTeX blocks.",
           items: {
             type: "object",
             properties: {
               index: { type: "integer" },
+              kind: { type: "string", enum: ["svgbob", "latex"] },
               language: { type: "string" },
               info_string: { type: "string" },
               start_line: { type: "integer" },
               end_line: { type: "integer" },
               source: { type: "string" },
             },
-            required: ["index", "language", "info_string", "start_line", "end_line", "source"],
+            required: [
+              "index",
+              "kind",
+              "language",
+              "info_string",
+              "start_line",
+              "end_line",
+              "source",
+            ],
           },
         },
       },
@@ -711,7 +993,13 @@ const TOOLS = [
         languages: {
           type: ["array", "null"],
           items: { type: "string" },
-          description: "Fence language tags to match (default: ['svgbob', 'bob']).",
+          description:
+            "Fence language tags to match (default: ['svgbob', 'bob', 'latex', 'tex', 'math']).",
+        },
+        include_latex: {
+          type: "boolean",
+          default: true,
+          description: "Also render fenced latex/tex/math blocks and inline $...$ labels.",
         },
       },
       required: ["markdown_text"],
@@ -765,6 +1053,52 @@ const TOOLS = [
     annotations: READ_ONLY_ANNOTATIONS,
   },
   {
+    name: "render_latex_svg",
+    description: "Render a standalone LaTeX math expression into SVG using MathJax.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        latex: {
+          type: "string",
+          description: "LaTeX math expression to render to standalone SVG.",
+        },
+        display: {
+          type: "boolean",
+          description:
+            "True for display (block) math style, false for inline math (default: true).",
+        },
+        color: {
+          type: ["string", "null"],
+          description: "Optional validated CSS text/symbol color (default: '#000000').",
+        },
+        background: {
+          type: ["string", "null"],
+          description: "Optional validated CSS backdrop color (default: transparent).",
+        },
+        font_size: {
+          type: ["integer", "null"],
+          minimum: 4,
+          maximum: 200,
+          description: "Font size in pixels (4-200).",
+        },
+      },
+      required: ["latex"],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        svg: { type: "string" },
+        char_count: { type: "integer" },
+        line_count: { type: "integer" },
+        display: { type: "boolean" },
+        engine: { type: "string" },
+      },
+      required: ["svg", "char_count", "line_count", "display", "engine"],
+    },
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
     name: "check_svgbob_env",
     description: "Check whether the svgbob WASM renderer is available in this runtime.",
     inputSchema: {
@@ -787,6 +1121,7 @@ const TOOLS = [
 
 const TOOL_HANDLERS = Object.assign(Object.create(null), {
   render_svg: handleRenderSvg,
+  render_latex_svg: handleRenderLatexSvg,
   list_markdown_blocks: handleListMarkdownBlocks,
   render_markdown_text: handleRenderMarkdownText,
   check_svgbob_env: handleCheckSvgbobEnv,

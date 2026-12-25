@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 
+from svgbob_mcp.latex import inject_latex_into_svgbob_svg, substitute_inline_latex_placeholders
 from svgbob_mcp.models import RenderOptions
 
 MAX_DIAGRAM_CHARS = 50_000
@@ -95,8 +96,12 @@ def render_ascii_to_svg(
     options: RenderOptions | None = None,
     timeout_seconds: float = 15.0,
     binary_path: str | None = None,
+    render_latex: bool = True,
 ) -> tuple[str, str]:
     """Render an ASCII/Unicode diagram string to SVG via svgbob.
+
+    When ``render_latex=True``, inline ``$...$`` math spans inside the diagram
+    are rendered via ziamath and injected as nested SVGs.
 
     Returns ``(svg_markup, resolved_binary_path)``.
     """
@@ -105,13 +110,18 @@ def render_ascii_to_svg(
             f"Diagram exceeds maximum allowed size of {MAX_DIAGRAM_CHARS} characters."
         )
 
+    replacements: list[tuple[str, str]] = []
+    source_for_bob = diagram
+    if render_latex:
+        source_for_bob, replacements = substitute_inline_latex_placeholders(diagram)
+
     resolved_bin = binary_path if binary_path is not None else find_svgbob_binary()
     cmd = build_cli_args(resolved_bin, options)
 
     try:
         proc = subprocess.run(
             cmd,
-            input=diagram,
+            input=source_for_bob,
             text=True,
             encoding="utf-8",
             capture_output=True,
@@ -130,5 +140,13 @@ def render_ascii_to_svg(
     svg = proc.stdout.strip()
     if "<svg" not in svg:
         raise SvgbobRenderError("svgbob exited cleanly but did not produce valid SVG output.")
+
+    if replacements:
+        svg = inject_latex_into_svgbob_svg(
+            svg,
+            replacements,
+            color=options.stroke_color if options else None,
+            font_size=options.font_size if options else None,
+        )
 
     return svg, resolved_bin

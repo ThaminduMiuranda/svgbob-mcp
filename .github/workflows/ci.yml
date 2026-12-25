@@ -56,3 +56,72 @@ jobs:
 
       - name: Build package
         run: uv build
+
+  worker-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: worker/package-lock.json
+
+      - name: Install Worker dependencies
+        run: npm ci
+
+      - name: Run Worker tests
+        run: node test_worker.mjs
+
+  deploy-worker:
+    name: Deploy Cloudflare Worker
+    needs: [test, worker-test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: worker/package-lock.json
+
+      - name: Install Worker dependencies
+        run: npm ci
+
+      - name: Deploy Worker via cf CLI
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SVGBOB_MCP_DOMAIN: ${{ secrets.SVGBOB_MCP_DOMAIN }}
+          MCP_AUTH_TOKEN: ${{ secrets.MCP_AUTH_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$SVGBOB_MCP_DOMAIN" ]; then
+            echo "Skipping deploy: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, or SVGBOB_MCP_DOMAIN secret is not configured."
+            exit 0
+          fi
+          if [ -n "$MCP_AUTH_TOKEN" ]; then
+            printf 'MCP_AUTH_TOKEN=%s\n' "$MCP_AUTH_TOKEN" > /tmp/svgbob-mcp.env
+            npx cf deploy --secrets-file /tmp/svgbob-mcp.env
+            rm -f /tmp/svgbob-mcp.env
+          else
+            npx cf deploy
+          fi

@@ -25,6 +25,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from svgbob_mcp import __version__
+from svgbob_mcp.latex import LatexRenderError, render_latex_to_svg
 from svgbob_mcp.markdown import (
     extract_svgbob_blocks,
     read_markdown_file_safe,
@@ -36,6 +37,7 @@ from svgbob_mcp.models import (
     EnvCheckResult,
     ListBlocksResult,
     OutputMode,
+    RenderLatexResult,
     RenderMarkdownResult,
     RenderOptions,
     RenderSvgResult,
@@ -70,6 +72,7 @@ _EXPECTED_ERRORS = (
     TimeoutError,
     SvgbobNotFoundError,
     SvgbobRenderError,
+    LatexRenderError,
 )
 
 
@@ -129,10 +132,18 @@ def create_server(
             RenderOptions | None,
             Field(description="Optional validated svgbob CLI styling options."),
         ] = None,
+        render_latex: Annotated[
+            bool,
+            Field(description="Render inline $...$ LaTeX math labels inside the diagram."),
+        ] = True,
     ) -> RenderSvgResult:
         """Render a single ASCII/Unicode diagram string into SVG using svgbob."""
         try:
-            svg, binary_path = render_ascii_to_svg(diagram, options=options)
+            svg, binary_path = render_ascii_to_svg(
+                diagram,
+                options=options,
+                render_latex=render_latex,
+            )
         except _EXPECTED_ERRORS as exc:
             raise ToolError(_format_error(exc, remote_mode=remote_mode)) from exc
         return RenderSvgResult(
@@ -140,6 +151,48 @@ def create_server(
             char_count=len(svg),
             line_count=len(svg.splitlines()),
             svgbob_bin=None if remote_mode else binary_path,
+        )
+
+    @server.tool(annotations=_READ_ONLY)
+    def render_latex_svg(
+        latex: Annotated[
+            str,
+            Field(description="LaTeX math expression to render to standalone SVG."),
+        ],
+        display: Annotated[
+            bool,
+            Field(description="True for display (block) math style, false for inline math."),
+        ] = True,
+        color: Annotated[
+            str | None,
+            Field(description="Optional validated CSS text/symbol color (default: 'black')."),
+        ] = None,
+        background: Annotated[
+            str | None,
+            Field(description="Optional validated CSS backdrop color (default: transparent)."),
+        ] = None,
+        font_size: Annotated[
+            int | None,
+            Field(ge=4, le=200, description="Font size in pixels (4-200)."),
+        ] = None,
+    ) -> RenderLatexResult:
+        """Render a standalone LaTeX math expression into SVG using ziamath."""
+        try:
+            svg = render_latex_to_svg(
+                latex,
+                display=display,
+                color=color,
+                background=background,
+                font_size=font_size,
+            )
+        except _EXPECTED_ERRORS as exc:
+            raise ToolError(_format_error(exc, remote_mode=remote_mode)) from exc
+        return RenderLatexResult(
+            svg=svg,
+            char_count=len(svg),
+            line_count=len(svg.splitlines()),
+            display=display,
+            engine="ziamath",
         )
 
     @server.tool(annotations=_READ_ONLY)
@@ -164,10 +217,19 @@ def create_server(
         ] = None,
         languages: Annotated[
             list[str] | None,
-            Field(description="Fence language tags to match (default: ['svgbob', 'bob'])."),
+            Field(
+                description=(
+                    "Fence language tags to match "
+                    "(default: ['svgbob', 'bob', 'latex', 'tex', 'math'])."
+                )
+            ),
         ] = None,
+        include_latex: Annotated[
+            bool,
+            Field(description="Also match fenced latex/tex/math blocks."),
+        ] = True,
     ) -> ListBlocksResult:
-        """List fenced svgbob code blocks found in Markdown text or a Markdown file."""
+        """List fenced svgbob/LaTeX code blocks found in Markdown text or a Markdown file."""
         try:
             if (markdown_text is None) == (file_path is None):
                 raise ValueError("Provide exactly one of 'markdown_text' or 'file_path'.")
@@ -186,7 +248,11 @@ def create_server(
                 text = markdown_text or ""
                 source = "<text>"
 
-            blocks = extract_svgbob_blocks(text, languages=languages)
+            blocks = extract_svgbob_blocks(
+                text,
+                languages=languages,
+                include_latex=include_latex,
+            )
         except _EXPECTED_ERRORS as exc:
             raise ToolError(_format_error(exc, remote_mode=remote_mode)) from exc
 
@@ -221,10 +287,19 @@ def create_server(
         ] = None,
         languages: Annotated[
             list[str] | None,
-            Field(description="Fence language tags to match (default: ['svgbob', 'bob'])."),
+            Field(
+                description=(
+                    "Fence language tags to match "
+                    "(default: ['svgbob', 'bob', 'latex', 'tex', 'math'])."
+                )
+            ),
         ] = None,
+        include_latex: Annotated[
+            bool,
+            Field(description="Also render fenced latex/tex/math blocks and inline $...$ labels."),
+        ] = True,
     ) -> RenderMarkdownResult:
-        """Render fenced svgbob blocks in a Markdown string and return the updated Markdown."""
+        """Render fenced svgbob/LaTeX blocks in a Markdown string and return updated Markdown."""
         try:
             return render_markdown(
                 markdown_text=markdown_text,
@@ -233,6 +308,7 @@ def create_server(
                 options=options,
                 languages=languages,
                 dry_run=True,
+                include_latex=include_latex,
             )
         except _EXPECTED_ERRORS as exc:
             raise ToolError(_format_error(exc, remote_mode=remote_mode)) from exc
@@ -285,12 +361,23 @@ def create_server(
             ] = None,
             languages: Annotated[
                 list[str] | None,
-                Field(description="Fence language tags to match (default: ['svgbob', 'bob'])."),
+                Field(
+                    description=(
+                        "Fence language tags to match "
+                        "(default: ['svgbob', 'bob', 'latex', 'tex', 'math'])."
+                    )
+                ),
             ] = None,
+            include_latex: Annotated[
+                bool,
+                Field(
+                    description="Also render fenced latex/tex/math blocks and inline $...$ labels."
+                ),
+            ] = True,
         ) -> RenderMarkdownResult:
-            """Render fenced svgbob blocks in a Markdown file on disk.
+            """Render fenced svgbob/LaTeX blocks in a Markdown file on disk.
 
-            Defaults overwrite ``file_path`` in place and replace ASCII blocks
+            Defaults overwrite ``file_path`` in place and replace source blocks
             unless ``keep_source=True`` or ``dry_run=True`` is specified.
             """
             try:
@@ -304,6 +391,7 @@ def create_server(
                     options=options,
                     languages=languages,
                     allowed_root=allowed_root,
+                    include_latex=include_latex,
                 )
             except _EXPECTED_ERRORS as exc:
                 raise ToolError(_format_error(exc, remote_mode=remote_mode)) from exc

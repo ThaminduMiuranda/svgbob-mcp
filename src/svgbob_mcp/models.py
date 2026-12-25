@@ -13,23 +13,26 @@ from pydantic import BaseModel, Field, field_validator
 
 OutputMode = Literal["inline_svg", "svg_file", "data_uri"]
 TextOutputMode = Literal["inline_svg", "data_uri"]
+BlockKind = Literal["svgbob", "latex"]
 
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 _NAMED_COLOR_RE = re.compile(r"^[a-zA-Z]{1,32}$")
 _NUM = r"(?:\d+(?:\.\d+)?|\.\d+)"
-_NUM_PCT = rf"{_NUM}%?"
-_ALPHA = rf"{_NUM}%?"
+_ALPHA = r"(?:0|1|0?\.\d+|100%|\d{1,2}(?:\.\d+)?%)"
 _FUNC_COLOR_RE = re.compile(
-    rf"^(?:rgba?\([ \t]*{_NUM_PCT}[ \t]*,[ \t]*{_NUM_PCT}[ \t]*,[ \t]*{_NUM_PCT}"
-    rf"(?:[ \t]*,[ \t]*{_ALPHA})?[ \t]*\)"
-    rf"|hsla?\([ \t]*{_NUM}(?:deg|rad|grad|turn)?[ \t]*,[ \t]*{_NUM}%[ \t]*,[ \t]*{_NUM}%"
-    rf"(?:[ \t]*,[ \t]*{_ALPHA})?[ \t]*\))$",
+    rf"^(?:"
+    rf"rgb\([ \t]*{_NUM}%?[ \t]*,[ \t]*{_NUM}%?[ \t]*,[ \t]*{_NUM}%?[ \t]*\)|"
+    rf"rgba\([ \t]*{_NUM}%?[ \t]*,[ \t]*{_NUM}%?[ \t]*,[ \t]*{_NUM}%?[ \t]*,[ \t]*{_ALPHA}[ \t]*\)|"
+    rf"hsl\([ \t]*{_NUM}(?:deg|rad|turn)?[ \t]*,[ \t]*{_NUM}%[ \t]*,[ \t]*{_NUM}%[ \t]*\)|"
+    rf"hsla\([ \t]*{_NUM}(?:deg|rad|turn)?[ \t]*,[ \t]*{_NUM}%[ \t]*,"
+    rf"[ \t]*{_NUM}%[ \t]*,[ \t]*{_ALPHA}[ \t]*\)"
+    rf")$",
     re.IGNORECASE,
 )
 _FONT_FAMILY_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9 ,._-]{0,79}$")
 
 
-def _validate_css_color(value: str | None, field_name: str) -> str | None:
+def validate_css_color(value: str | None, field_name: str) -> str | None:
     if value is None:
         return None
     cleaned = value.strip()
@@ -40,7 +43,7 @@ def _validate_css_color(value: str | None, field_name: str) -> str | None:
     ):
         return cleaned
     raise ValueError(
-        f"Invalid {field_name}: must be a CSS named color, hex (#rgb/#rrggbb/#rrggbbaa), "
+        f"Invalid {field_name}: must be a CSS named color, hex (#rgb/#rgba/#rrggbb/#rrggbbaa), "
         "or rgb()/rgba()/hsl()/hsla() value."
     )
 
@@ -92,17 +95,17 @@ class RenderOptions(BaseModel):
     @field_validator("background")
     @classmethod
     def validate_background(cls, value: str | None) -> str | None:
-        return _validate_css_color(value, "background")
+        return validate_css_color(value, "background")
 
     @field_validator("fill_color")
     @classmethod
     def validate_fill_color(cls, value: str | None) -> str | None:
-        return _validate_css_color(value, "fill_color")
+        return validate_css_color(value, "fill_color")
 
     @field_validator("stroke_color")
     @classmethod
     def validate_stroke_color(cls, value: str | None) -> str | None:
-        return _validate_css_color(value, "stroke_color")
+        return validate_css_color(value, "stroke_color")
 
     @field_validator("font_family")
     @classmethod
@@ -130,21 +133,41 @@ class RenderSvgResult(BaseModel):
     )
 
 
+class RenderLatexResult(BaseModel):
+    """Result of rendering a standalone LaTeX math expression to SVG."""
+
+    svg: str = Field(description="Rendered standalone SVG markup.")
+    char_count: int = Field(description="Number of characters in the SVG output.")
+    line_count: int = Field(description="Number of lines in the SVG output.")
+    display: bool = Field(description="True for display (block) math, false for inline math.")
+    engine: str = Field(description="LaTeX SVG rendering engine used.")
+
+
 class MarkdownBlock(BaseModel):
-    """Metadata and source for a fenced svgbob code block in Markdown."""
+    """Metadata and source for a fenced svgbob or LaTeX code block in Markdown."""
 
     index: int = Field(description="1-based index of the block within the document.")
-    language: str = Field(description="Normalized fence language tag (e.g. 'svgbob', 'bob').")
+    kind: BlockKind = Field(
+        default="svgbob",
+        description="Block type: 'svgbob' for ASCII/Unicode diagrams or 'latex' for math blocks.",
+    )
+    language: str = Field(
+        description="Normalized fence language tag (e.g. 'svgbob', 'bob', 'latex', 'tex', 'math')."
+    )
     info_string: str = Field(description="Raw info string following the opening fence.")
     start_line: int = Field(description="1-based line number of the opening fence.")
     end_line: int = Field(description="1-based line number of the closing fence.")
-    source: str = Field(description="Raw ASCII/Unicode diagram content inside the fence.")
+    source: str = Field(description="Raw source content inside the fence.")
 
 
 class RenderedBlockInfo(BaseModel):
     """Per-block rendering summary."""
 
     index: int = Field(description="1-based index of the block within the document.")
+    kind: BlockKind = Field(
+        default="svgbob",
+        description="Block type: 'svgbob' or 'latex'.",
+    )
     language: str = Field(description="Normalized fence language tag.")
     start_line: int = Field(description="1-based line number of the opening fence in input.")
     end_line: int = Field(description="1-based line number of the closing fence in input.")
@@ -157,15 +180,15 @@ class RenderedBlockInfo(BaseModel):
 
 
 class ListBlocksResult(BaseModel):
-    """Result of listing fenced svgbob blocks in Markdown."""
+    """Result of listing fenced svgbob/LaTeX blocks in Markdown."""
 
     source: str = Field(description="File path or '<text>' for inline Markdown input.")
     block_count: int = Field(description="Number of matching fenced blocks found.")
-    blocks: list[MarkdownBlock] = Field(description="Extracted fenced svgbob blocks.")
+    blocks: list[MarkdownBlock] = Field(description="Extracted fenced svgbob/LaTeX blocks.")
 
 
 class RenderMarkdownResult(BaseModel):
-    """Result of rendering svgbob blocks inside a Markdown document."""
+    """Result of rendering svgbob/LaTeX blocks inside a Markdown document."""
 
     markdown: str = Field(description="Transformed Markdown content.")
     blocks_found: int = Field(description="Number of matching fenced blocks found.")

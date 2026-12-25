@@ -44,7 +44,9 @@ Built with `uv` and the official [MCP Python SDK v2](https://github.com/modelcon
 ## Features
 
 - Render standalone ASCII/Unicode diagrams to SVG (`render_svg`)
-- List fenced `svgbob` / `bob` code blocks in Markdown text or files (`list_markdown_blocks`)
+- Render standalone LaTeX math expressions to SVG (`render_latex_svg`) using `ziamath` (Python, zero TeX Live) or `mathjax-full` (Cloudflare Worker, zero DOM)
+- Render inline `$...$` LaTeX math labels directly inside `svgbob` ASCII boxes and arrows (box alignment preserved)
+- List fenced `svgbob` / `bob` / `latex` / `tex` / `math` code blocks in Markdown text or files (`list_markdown_blocks`)
 - Transform Markdown documents with three embedding modes:
   - `inline_svg` - embed CommonMark-safe `<svg>...</svg>` directly (blank lines inside `<style>` are stripped so GFM/GitHub/VS Code render properly)
   - `svg_file` - write `.svg` files atomically after all blocks render and insert properly escaped relative Markdown links
@@ -150,7 +152,18 @@ For always-on serverless hosting on the **Cloudflare Free plan** (\$0/month, no 
 - **Runtime:** Zero-runtime-dependency ES module using raw `svgbob_wasm_bg.wasm` from `svgbob-wasm@1.0.0` (0 imports)
 - **Bundle & startup:** `475 KiB` raw / `158 KiB` gzipped (<1% of the 64 MiB Workers bundle limit), ~`4 ms` startup, <`1 ms` render for typical diagrams
 - **Endpoints:** `GET /health` (unauthenticated) and `POST /mcp` (constant-time Bearer auth via `MCP_AUTH_TOKEN` secret)
-- **Remote tools exposed:** `render_svg`, `list_markdown_blocks`, `render_markdown_text`, `check_svgbob_env` (input capped at 10,000 chars and 20 blocks/doc to stay well under the 10 ms Free CPU cap)
+- **Remote tools exposed:** `render_svg`, `render_latex_svg`, `list_markdown_blocks`, `render_markdown_text`, `check_svgbob_env` (input capped at 6,000 diagram chars, 2,000 LaTeX chars, and 10 blocks/doc)
+
+### GitHub Actions Auto-Deploy
+
+On push to `main`, `.github/workflows/ci.yml` runs Python tests, Worker tests, and automatically deploys `worker/` via `cf deploy` when these repository secrets are configured:
+
+- `CLOUDFLARE_API_TOKEN` - API token with Workers Scripts Write
+- `CLOUDFLARE_ACCOUNT_ID` - your Cloudflare account ID
+- `SVGBOB_MCP_DOMAIN` - custom domain hostname for the Worker
+- `MCP_AUTH_TOKEN` - (optional) Bearer auth token secret; omit to keep the existing Worker secret untouched
+
+If those secrets are not set (e.g. on forks), the deploy step skips cleanly.
 
 Deploy with the official `cf` CLI:
 
@@ -170,8 +183,9 @@ cf deploy --secrets-file /path/to/svgbob-mcp.env
 
 | Tool | Purpose | Available in `--remote` | Writes Disk |
 | :--- | :--- | :--- | :--- |
-| `render_svg` | Render a single ASCII/Unicode diagram string to SVG | Yes | No |
-| `list_markdown_blocks` | List fenced `svgbob` / `bob` blocks in text or a file | Text only | No |
+| `render_svg` | Render a single ASCII/Unicode diagram string (with optional inline `$...$` LaTeX labels) to SVG | Yes | No |
+| `render_latex_svg` | Render a standalone LaTeX math expression to SVG | Yes | No |
+| `list_markdown_blocks` | List fenced `svgbob` / `bob` / `latex` / `tex` / `math` blocks in text or a file | Text only | No |
 | `render_markdown_text` | Render blocks in a Markdown string (`inline_svg` or `data_uri`) | Yes | No |
 | `render_markdown_file` | Render blocks in a Markdown file (`inline_svg`, `svg_file`, `data_uri`) | No | Optional (`dry_run`) |
 | `check_svgbob_env` | Check whether `svgbob` is installed and report its version | Yes (path redacted) | No |

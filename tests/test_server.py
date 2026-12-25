@@ -18,6 +18,7 @@ async def test_tools_are_codemode_compatible() -> None:
     tool_names = {tool.name for tool in tools}
     assert tool_names == {
         "render_svg",
+        "render_latex_svg",
         "list_markdown_blocks",
         "render_markdown_text",
         "render_markdown_file",

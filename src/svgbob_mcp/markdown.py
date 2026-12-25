@@ -13,7 +13,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
+from svgbob_mcp.latex import LATEX_LANGUAGES, render_latex_to_svg
 from svgbob_mcp.models import (
+    BlockKind,
     MarkdownBlock,
     OutputMode,
     RenderedBlockInfo,
@@ -157,13 +159,20 @@ def _format_markdown_link_dest(dest: str) -> str:
     return quote(dest, safe="/-._~")
 
 
-def _normalize_languages(languages: tuple[str, ...] | list[str] | None) -> tuple[str, ...]:
+def _normalize_languages(
+    languages: tuple[str, ...] | list[str] | None,
+    include_latex: bool = True,
+) -> tuple[str, ...]:
     if languages is None:
-        return DEFAULT_LANGUAGES
+        return DEFAULT_LANGUAGES + LATEX_LANGUAGES if include_latex else DEFAULT_LANGUAGES
     normalized = tuple(lang.strip().lower() for lang in languages if lang.strip())
     if not normalized:
         raise ValueError("languages must contain at least one non-empty language tag.")
     return normalized
+
+
+def _block_kind_for_language(language: str) -> BlockKind:
+    return "latex" if language in LATEX_LANGUAGES else "svgbob"
 
 
 def _split_lines_preserving_unicode(text: str) -> tuple[list[str], str, bool]:
@@ -222,6 +231,7 @@ def _parse_fences(
                 _ParsedFence(
                     block=MarkdownBlock(
                         index=block_index,
+                        kind=_block_kind_for_language(lang_token),
                         language=lang_token,
                         info_string=info_string,
                         start_line=i + 1,
@@ -241,10 +251,11 @@ def _parse_fences(
 def extract_svgbob_blocks(
     markdown_text: str,
     languages: tuple[str, ...] | list[str] | None = None,
+    include_latex: bool = True,
 ) -> list[MarkdownBlock]:
-    """Extract all fenced svgbob code blocks from Markdown text."""
+    """Extract all fenced svgbob (and optionally LaTeX math) code blocks from Markdown text."""
     _validate_markdown_size(markdown_text)
-    langs = _normalize_languages(languages)
+    langs = _normalize_languages(languages, include_latex=include_latex)
     lines, _, _ = _split_lines_preserving_unicode(markdown_text)
     return [parsed.block for parsed in _parse_fences(lines, langs)]
 
@@ -315,6 +326,7 @@ def render_markdown(
     options: RenderOptions | None = None,
     languages: tuple[str, ...] | list[str] | None = None,
     dry_run: bool = False,
+    include_latex: bool = True,
 ) -> RenderMarkdownResult:
     """Render all fenced svgbob blocks in Markdown text.
 
@@ -330,7 +342,7 @@ def render_markdown(
         _validate_file_stem(file_stem)
 
     _validate_markdown_size(markdown_text)
-    langs = _normalize_languages(languages)
+    langs = _normalize_languages(languages, include_latex=include_latex)
     lines, line_ending, had_trailing_newline = _split_lines_preserving_unicode(markdown_text)
     fences = _parse_fences(lines, langs)
 
@@ -352,7 +364,8 @@ def render_markdown(
             f"exceeding limit of {MAX_BLOCKS_PER_DOC}."
         )
 
-    binary_path = find_svgbob_binary()
+    has_svgbob = any(p.block.kind == "svgbob" for p in fences)
+    binary_path = find_svgbob_binary() if has_svgbob else None
     deadline = time.monotonic() + MAX_DOCUMENT_RENDER_SECONDS
     out_lines: list[str] = []
     rendered_infos: list[RenderedBlockInfo] = []
@@ -368,12 +381,22 @@ def render_markdown(
         block = parsed.block
         out_lines.extend(lines[cursor : parsed.start_idx])
 
-        svg, _ = render_ascii_to_svg(
-            block.source,
-            options=options,
-            timeout_seconds=min(DEFAULT_BLOCK_TIMEOUT_SECONDS, remaining),
-            binary_path=binary_path,
-        )
+        if block.kind == "latex":
+            svg = render_latex_to_svg(
+                block.source,
+                display=True,
+                color=options.stroke_color if options else None,
+                background=options.background if options else None,
+                font_size=options.font_size if options else None,
+            )
+        else:
+            svg, _ = render_ascii_to_svg(
+                block.source,
+                options=options,
+                timeout_seconds=min(DEFAULT_BLOCK_TIMEOUT_SECONDS, remaining),
+                binary_path=binary_path,
+                render_latex=include_latex,
+            )
         rendered_md, svg_path, pending_write = _format_rendered_output(
             svg=svg,
             index=block.index,
@@ -401,6 +424,7 @@ def render_markdown(
         rendered_infos.append(
             RenderedBlockInfo(
                 index=block.index,
+                kind=block.kind,
                 language=block.language,
                 start_line=block.start_line,
                 end_line=block.end_line,
@@ -445,6 +469,7 @@ def render_markdown_file_on_disk(
     options: RenderOptions | None = None,
     languages: tuple[str, ...] | list[str] | None = None,
     allowed_root: Path | None = None,
+    include_latex: bool = True,
 ) -> RenderMarkdownResult:
     """Read a Markdown file, render its svgbob blocks, and optionally write output."""
     input_path = resolve_safe_path(file_path, allowed_root)
@@ -473,6 +498,7 @@ def render_markdown_file_on_disk(
         options=options,
         languages=languages,
         dry_run=dry_run,
+        include_latex=include_latex,
     )
 
     written_path: str | None = None
